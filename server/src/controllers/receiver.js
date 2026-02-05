@@ -51,6 +51,23 @@ const createNeed = async (req, res) => {
 
         console.log(`New Receiver Request persisted: ${organization_name} [${priority_tag}]`);
 
+        const { sendNotification } = require('../services/notificationService');
+
+        // Notify relevant volunteers based on quantity
+        const quantity = parseInt(people_count) || 0;
+        const targetRole = quantity < 10 ? 'MICRO_VOLUNTEER' : 'BULK_VOLUNTEER';
+
+        try {
+            const volunteers = db.prepare('SELECT id FROM users WHERE role = ?').all(targetRole);
+
+            volunteers.forEach(vol => {
+                sendNotification(vol.id, `New Request: ${organization_name} needs food for ${quantity} people. [${priority_tag}]`, 'PUSH');
+            });
+            console.log(`Notified ${volunteers.length} ${targetRole}s`);
+        } catch (notifWarn) {
+            console.warn('Volunteer Notif Warning:', notifWarn);
+        }
+
         awardCredits(userId, 10, 'Request Submitted');
 
         return res.status(201).json({
@@ -66,9 +83,22 @@ const createNeed = async (req, res) => {
 
 const getNeeds = async (req, res) => {
     try {
-        const requests = db.prepare('SELECT * FROM requests').all();
+        const { requester_id } = req.query;
+        let query = 'SELECT * FROM requests';
+        const params = [];
+
+        if (requester_id) {
+            query += ' WHERE requester_id = ?';
+            params.push(requester_id);
+        } else if (req.query.volunteer_id) {
+            query += ' WHERE volunteer_id = ?';
+            params.push(req.query.volunteer_id);
+        }
+
+        const requests = db.prepare(query).all(params);
         return res.json(requests);
     } catch (error) {
+        console.error('Get Needs Error:', error);
         return res.status(500).json({ error: 'Internal Server Error' });
     }
 };
@@ -85,17 +115,25 @@ const respondToRequest = async (req, res) => {
         const volunteer = db.prepare('SELECT name FROM users WHERE id = ?').get(volunteerId);
         const volunteerName = volunteer ? volunteer.name : 'A Volunteer';
 
-        db.prepare('UPDATE requests SET status = ?, volunteer_id = ? WHERE id = ?')
-            .run('ASSIGNED', volunteerId, id);
+        // Generate OTP
+        const otp = Math.floor(1000 + Math.random() * 9000).toString();
+        const otpGeneratedAt = new Date().toISOString();
 
-        console.log(`Volunteer ${volunteerName} responded to request ${id}`);
+        db.prepare('UPDATE requests SET status = ?, volunteer_id = ?, pickup_otp = ?, otp_generated_at = ? WHERE id = ?')
+            .run('ASSIGNED', volunteerId, otp, otpGeneratedAt, id);
+
+        console.log(`Volunteer ${volunteerName} responded to request ${id}. OTP: ${otp}`);
 
         const { sendNotification } = require('../services/notificationService');
-        sendNotification(request.requester_id, `${volunteerName} is responding to your request for ${request.organization_name}!`, 'PUSH');
+
+        // Notify Requester (Receiver) with OTP
+        const message = `✅ volunteer ${volunteerName} accepted your request for ${request.organization_name}! \nOTP: ${otp} (Share this with volunteer upon arrival)`;
+        sendNotification(request.requester_id, message, 'PUSH');
 
         return res.status(200).json({
             message: 'Response recorded',
-            volunteer_name: volunteerName
+            volunteer_name: volunteerName,
+            pickup_otp: otp
         });
 
     } catch (error) {

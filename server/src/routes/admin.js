@@ -1,16 +1,10 @@
 const express = require('express');
 const router = express.Router();
-const { getStats, getLogs } = require('../controllers/admin');
+const adminController = require('../controllers/admin');
 
-// Middleware to check if user is admin (Mock)
-const isAdmin = (req, res, next) => {
-    const token = req.headers.authorization;
-    // In real app, verify JWT role='ADMIN'
-    // For demo, we assume valid if header present
-    next();
-};
-
-router.get('/stats', isAdmin, getStats);
-router.get('/logs', isAdmin, getLogs);
+router.get('/stats', adminController.getAdminStats);
+router.get('/upcycle/queue', adminController.getUpcycleQueue);
+router.post('/upcycle/process/:id', adminController.processUpcycle);
+router.post('/upcycle/move-to-upcycle', adminController.getAdminStats); // Placeholder or specific bulk move logic
 
 module.exports = router;

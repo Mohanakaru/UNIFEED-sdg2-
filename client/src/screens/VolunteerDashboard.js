@@ -25,6 +25,14 @@ const VolunteerDashboard = ({ user, stats, activeView, onLogout, onProfileUpdate
     const [userLocation, setUserLocation] = useState({ latitude: 12.9716, longitude: 77.5946 });
     const scrollViewRef = useRef(null);
     const [history, setHistory] = useState([]);
+    // Strict Role Separation: Active Tab depends on Role
+    const activeTab = user.role === 'MICRO_VOLUNTEER' ? 'MICRO' : 'BULK';
+    const [currentTime, setCurrentTime] = useState(new Date());
+
+    useEffect(() => {
+        const timer = setInterval(() => setCurrentTime(new Date()), 1000);
+        return () => clearInterval(timer);
+    }, []);
 
     // Profile Edit States
     const [isEditing, setIsEditing] = useState(false);
@@ -55,11 +63,39 @@ const VolunteerDashboard = ({ user, stats, activeView, onLogout, onProfileUpdate
     const fetchHistory = async () => {
         try {
             const baseUrl = getBaseUrl();
-            const response = await fetch(`${baseUrl}/api/donations`);
-            const data = await response.json();
-            // Filter and sort history for this volunteer
-            const volunteerHistory = data.filter(item => item.volunteer_id === user.id);
-            setHistory(volunteerHistory.sort((a, b) => b.created_at.localeCompare(a.created_at)));
+            // 1. Fetch Donations
+            const responseDonations = await fetch(`${baseUrl}/api/donations`);
+            const dataDonations = await responseDonations.json();
+            const volunteerDonations = dataDonations.filter(item => item.volunteer_id === user.id);
+
+            // 2. Fetch Receiver Requests (The ones this volunteer responded to)
+            const responseRequests = await fetch(`${baseUrl}/api/receivers/requests?volunteer_id=${user.id}`);
+            const dataRequests = await responseRequests.json();
+
+            // 3. Normalize & Merge
+            // Donations have: food_type, donor_id, status, created_at
+            // Requests have: organization_name, people_count, status, (we can use 'Request' as type)
+            const formattedRequests = dataRequests.map(req => ({
+                id: req.id,
+                food_type: `Request: ${req.organization_name}`, // Map Org Name to title
+                donor_id: `Receiver (Qty: ${req.people_count})`, // Map quantity/info
+                status: req.status,
+                created_at: (() => {
+                    const parts = req.id.split('_');
+                    if (parts.length > 1 && !isNaN(Number(parts[1]))) {
+                        return new Date(Number(parts[1])).toISOString();
+                    }
+                    return new Date().toISOString();
+                })(),
+                is_request: true
+            }));
+
+            const combined = [...volunteerDonations, ...formattedRequests];
+            setHistory(combined.sort((a, b) => {
+                const dateA = a.created_at || new Date();
+                const dateB = b.created_at || new Date();
+                return new Date(dateB) - new Date(dateA);
+            }));
         } catch (error) {
             console.error('History Fetch Error:', error);
         }
@@ -102,7 +138,24 @@ const VolunteerDashboard = ({ user, stats, activeView, onLogout, onProfileUpdate
         try {
             const baseUrl = getBaseUrl();
             const response = await fetch(`${baseUrl}/api/receivers/requests`);
-            const data = await response.json();
+            let data = await response.json();
+
+            // Filter: Only show OPEN requests (hide assigned/completed)
+            data = data.filter(item => item.status === 'OPEN');
+
+            // Robust Filter: Remove items that are already in our local history (accepted by us)
+            // This prevents "flicker" where the server returns it as OPEN before the update processes
+            const historyIds = new Set(history.map(h => h.id));
+            data = data.filter(item => !historyIds.has(item.id));
+
+            // Filter for Micro Volunteers: Only show small requests (< 10 quantity)
+            if (user.role === 'MICRO_VOLUNTEER') {
+                data = data.filter(item => item.people_count < 10);
+            }
+            // Filter for Bulk Volunteers: Only show large requests (>= 10 quantity)
+            else if (user.role === 'BULK_VOLUNTEER' || user.role === 'VOLUNTEER') {
+                data = data.filter(item => item.people_count >= 10);
+            }
 
             // Filter urgent (HIGH/CRITICAL)
             const priorityNeeds = data.filter(n => n.urgency === 'HIGH' || n.priority_tag === 'CRITICAL');
@@ -169,6 +222,22 @@ const VolunteerDashboard = ({ user, stats, activeView, onLogout, onProfileUpdate
     };
 
     const handleRespondToRequest = async (item) => {
+        // Optimistic UI Update: Remove from lists immediately
+        setUrgentNeeds(prev => prev.filter(req => req.id !== item.id));
+        setAllNeeds(prev => prev.filter(req => req.id !== item.id));
+
+        // Optimistic UI Update: Add to History immediately
+        const optimisticHistoryItem = {
+            id: item.id,
+            food_type: `Request: ${item.organization_name}`,
+            donor_id: `Receiver (Qty: ${item.people_count})`,
+            status: 'ASSIGNED',
+            created_at: new Date().toISOString(),
+            is_request: true
+        };
+        setHistory(prev => [optimisticHistoryItem, ...prev]);
+        setBanner({ type: 'success', msg: `Receiver notified! You are helping ${item.organization_name} ⭐` });
+
         try {
             const baseUrl = getBaseUrl();
             const response = await fetch(`${baseUrl}/api/receivers/requests/${item.id}/respond`, {
@@ -178,30 +247,50 @@ const VolunteerDashboard = ({ user, stats, activeView, onLogout, onProfileUpdate
             });
 
             if (response.ok) {
-                const data = await response.json();
-                setBanner({ type: 'success', msg: `Receiver notified! You are helping ${item.organization_name} ⭐` });
-                // We keep it in the list but maybe mark it as active? 
-                // For now just starting the route is enough as it was already doing.
+                // Confirm with server state
+                fetchHistory();
+                fetchCommunityNeeds();
             } else {
                 setBanner({ type: 'error', msg: 'Could not notify receiver' });
+                // Revert by refreshing from server
+                fetchCommunityNeeds();
+                fetchHistory();
             }
         } catch (error) {
             console.error('Response Error:', error);
+            setBanner({ type: 'error', msg: 'Network error details: ' + error.message });
         }
     };
 
     const fetchRequests = async (loc = userLocation) => {
         try {
             const baseUrl = getBaseUrl();
-            const response = await fetch(`${baseUrl}/api/donations?status=PENDING&lat=${loc.latitude}&long=${loc.longitude}`);
+            const typeParam = (user.role === 'ADMIN' || activeTab) ? `&donation_type=${activeTab}` : '';
+            const response = await fetch(`${baseUrl}/api/donations?status=PENDING&lat=${loc.latitude}&long=${loc.longitude}${typeParam}`);
             const data = await response.json();
-            setRequests(data);
+
+            // Proximity Filter REMOVED for VISIBILITY
+            const filtered = data;
+
+            setRequests(filtered);
         } catch (error) {
             setBanner({ type: 'error', msg: 'Failed to fetch donations' });
         } finally {
             setLoading(false);
         }
     };
+
+    useEffect(() => {
+        if (activeView === 'HISTORY') {
+            fetchHistory();
+        }
+    }, [activeView]);
+
+    useEffect(() => {
+        if (activeView === 'HOME') {
+            fetchRequests();
+        }
+    }, [activeTab, activeView]);
 
     const handleAccept = async (item) => {
         try {
@@ -243,42 +332,62 @@ const VolunteerDashboard = ({ user, stats, activeView, onLogout, onProfileUpdate
         return (R * c).toFixed(1);
     };
 
-    const renderItem = ({ item }) => (
-        <View style={styles.card}>
-            <View style={styles.cardHeader}>
-                <View>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                        <Text style={styles.title}>{item.food_type}</Text>
-                        <View style={[styles.categoryBadge, { backgroundColor: theme.colors.primary + '20' }]}>
-                            <Text style={[styles.categoryText, { color: theme.colors.primary }]}>{item.category || 'Food'}</Text>
-                        </View>
-                        {item.safety_status && (
-                            <View style={[styles.safetyBadge, { backgroundColor: getSafetyColor(item.safety_status) }]}>
-                                <Text style={styles.safetyText}>{item.safety_status}</Text>
+    const renderItem = ({ item }) => {
+        const isMicro = item.donation_type === 'MICRO';
+        let timeLeft = null;
+        if (isMicro && item.expiry_time) {
+            const expiry = new Date(item.expiry_time);
+            const diff = expiry - currentTime;
+            if (diff > 0) {
+                const mins = Math.floor(diff / 60000);
+                const secs = Math.floor((diff % 60000) / 1000);
+                timeLeft = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+            } else {
+                timeLeft = "EXPIRED";
+            }
+        }
+
+        return (
+            <View style={styles.card}>
+                <View style={styles.cardHeader}>
+                    <View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                            <Text style={styles.title}>{item.food_type}</Text>
+                            <View style={[styles.categoryBadge, { backgroundColor: theme.colors.primary + '20' }]}>
+                                <Text style={[styles.categoryText, { color: theme.colors.primary }]}>{item.donation_type || 'BULK'}</Text>
                             </View>
-                        )}
+                            {timeLeft && (
+                                <View style={[styles.expiryBadge, timeLeft === 'EXPIRED' ? styles.expired : styles.expiring]}>
+                                    <Text style={styles.expiryText}>{timeLeft === 'EXPIRED' ? '⏰ EXPIRED' : `⏳ ${timeLeft}`}</Text>
+                                </View>
+                            )}
+                        </View>
+                        <Text style={styles.subtext}>Qty: {item.quantity} meals</Text>
                     </View>
-                    <Text style={styles.subtext}>Qty: {item.quantity}</Text>
+                    <View style={styles.distanceBadge}>
+                        <Text style={styles.distanceText}>
+                            {calculateDistance(userLocation.latitude, userLocation.longitude, item.latitude, item.longitude)} km
+                        </Text>
+                    </View>
                 </View>
-                <View style={styles.distanceBadge}>
-                    <Text style={styles.distanceText}>
-                        {calculateDistance(userLocation.latitude, userLocation.longitude, item.latitude, item.longitude)} km
+
+                <View style={styles.detailsContainer}>
+                    <Text style={styles.detailLabel}>Pickup Location:</Text>
+                    <Text style={styles.detail}>
+                        {item.pickup_address}{item.city ? `, ${item.city}` : ''}
                     </Text>
                 </View>
-            </View>
 
-            <View style={styles.detailsContainer}>
-                <Text style={styles.detailLabel}>Pickup From:</Text>
-                <Text style={styles.detail}>
-                    {item.pickup_address}{item.city ? `, ${item.city}` : ''}{item.pincode ? ` - ${item.pincode}` : ''}
-                </Text>
+                <TouchableOpacity
+                    style={[styles.button, timeLeft === 'EXPIRED' && styles.disabledBtn]}
+                    onPress={() => handleAccept(item)}
+                    disabled={timeLeft === 'EXPIRED'}
+                >
+                    <Text style={styles.buttonText}>{isMicro ? 'ACCEPT • VIEW ROUTE' : 'ACCEPT • GET ROUTE'}</Text>
+                </TouchableOpacity>
             </View>
-
-            <TouchableOpacity style={styles.button} onPress={() => handleAccept(item)}>
-                <Text style={styles.buttonText}>ACCEPT • GET ROUTE</Text>
-            </TouchableOpacity>
-        </View>
-    );
+        );
+    };
 
     const getSafetyColor = (status) => {
         switch (status) {
@@ -347,7 +456,11 @@ const VolunteerDashboard = ({ user, stats, activeView, onLogout, onProfileUpdate
                     </View>
                 )}
 
-                <Text style={styles.sectionTitle}>Available Resource Collections</Text>
+                {/* STRICT SEPARATION: Tabs Removed */}
+
+                <Text style={styles.sectionTitle}>
+                    VOLUNTEER REQUESTS
+                </Text>
                 <View style={{ paddingHorizontal: theme.spacing.l }}>
                     {loading ? (
                         <ActivityIndicator color={theme.colors.primary} />
@@ -473,6 +586,17 @@ const VolunteerDashboard = ({ user, stats, activeView, onLogout, onProfileUpdate
                 </View>
             )}
 
+            <View style={styles.headerBar}>
+                <View>
+                    <Text style={styles.headerTitle}>NFRP INDIA</Text>
+                    <Text style={styles.headerSubtitle}>OFFICIAL VOLUNTEER COMMAND</Text>
+                </View>
+                <View style={styles.headerInfo}>
+                    <Text style={styles.headerRole}>{user.role === 'MICRO_VOLUNTEER' ? 'MICRO UNIT' : 'LOGISTICS UNIT'}</Text>
+                    <Text style={styles.headerName}>{user.name}</Text>
+                </View>
+            </View>
+
             {activeView === 'HOME' && renderHome()}
             {activeView === 'HISTORY' && renderHistory()}
             {activeView === 'PROFILE' && renderProfile()}
@@ -519,7 +643,50 @@ const styles = StyleSheet.create({
     },
     listContainer: {
         flex: 1,
-        marginTop: 10,
+        marginTop: 15,
+        backgroundColor: '#F8FAFC',
+    },
+    headerBar: {
+        backgroundColor: theme.colors.primary,
+        paddingVertical: 15,
+        paddingHorizontal: 20,
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        borderBottomWidth: 3,
+        borderBottomColor: theme.colors.accent,
+        elevation: 4,
+    },
+    headerTitle: {
+        color: '#fff',
+        fontSize: 18,
+        fontWeight: '900',
+        letterSpacing: 1,
+    },
+    headerSubtitle: {
+        color: 'rgba(255,255,255,0.8)',
+        fontSize: 9,
+        fontWeight: 'bold',
+        letterSpacing: 1,
+        marginTop: 2,
+    },
+    headerInfo: {
+        alignItems: 'flex-end',
+    },
+    headerRole: {
+        color: theme.colors.accent,
+        fontSize: 10,
+        fontWeight: '900',
+        backgroundColor: 'rgba(255,255,255,0.1)',
+        paddingHorizontal: 6,
+        paddingVertical: 2,
+        borderRadius: 4,
+        marginBottom: 2,
+    },
+    headerName: {
+        color: '#fff',
+        fontSize: 12,
+        fontWeight: 'bold',
     },
     sectionTitle: {
         fontSize: 16,
@@ -698,6 +865,59 @@ const styles = StyleSheet.create({
         color: '#fff',
         fontSize: 9,
         fontWeight: 'bold',
+    },
+    tabContainer: {
+        flexDirection: 'row',
+        backgroundColor: '#E2E8F0',
+        marginHorizontal: theme.spacing.l,
+        marginBottom: 20,
+        borderRadius: 8,
+        padding: 4,
+    },
+    tab: {
+        flex: 1,
+        paddingVertical: 10,
+        alignItems: 'center',
+        borderRadius: 6,
+        marginHorizontal: 2,
+    },
+    activeTab: {
+        backgroundColor: '#fff',
+        ...theme.shadows.button,
+    },
+    tabText: {
+        fontSize: 11,
+        fontWeight: 'bold',
+        color: '#64748B',
+        letterSpacing: 0.5,
+    },
+    activeTabText: {
+        color: theme.colors.primary,
+        fontWeight: '900',
+    },
+    microCard: {
+        borderLeftColor: '#F5A623',
+        backgroundColor: '#FFFBF5',
+    },
+    expiryBadge: {
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 4,
+        marginLeft: 5,
+    },
+    expiring: {
+        backgroundColor: '#E53E3E',
+    },
+    expired: {
+        backgroundColor: '#718096',
+    },
+    expiryText: {
+        color: '#fff',
+        fontSize: 10,
+        fontWeight: 'bold',
+    },
+    disabledBtn: {
+        backgroundColor: '#CBD5E0',
     },
     detailsContainer: {
         backgroundColor: '#F8F9FA',

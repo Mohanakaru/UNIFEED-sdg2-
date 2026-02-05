@@ -4,6 +4,7 @@ import FoodSubmissionForm from './components/DonationForm';
 import DonorDashboard from './screens/DonorDashboard';
 import VolunteerDashboard from './screens/VolunteerDashboard';
 import ReceiverRequestForm from './screens/ReceiverRequestForm';
+import AdminDashboard from './screens/AdminDashboard';
 import LoginScreen from './screens/LoginScreen';
 import { theme } from './theme';
 
@@ -54,8 +55,13 @@ const App = () => {
                 }} />;
                 return <FoodSubmissionForm {...props} />;
             case 'VOLUNTEER':
+            case 'MICRO_VOLUNTEER':
+            case 'BULK_VOLUNTEER':
                 return <VolunteerDashboard {...props} stats={stats} activeView={activeTab} onLogout={() => setCurrentUser(null)} onProfileUpdate={(updatedUser) => setCurrentUser(updatedUser)} />;
-            case 'RECEIVER': return <ReceiverRequestForm {...props} />;
+            case 'RECEIVER':
+                return <ReceiverRequestForm {...props} activeView={activeTab} onLogout={() => setCurrentUser(null)} onProfileUpdate={(updatedUser) => setCurrentUser(updatedUser)} />;
+            case 'ADMIN':
+                return <AdminDashboard {...props} onLogout={() => setCurrentUser(null)} />;
             default: return <FoodSubmissionForm {...props} />;
         }
     };
@@ -101,7 +107,7 @@ const App = () => {
                 {renderScreen()}
             </View>
 
-            {(currentUser.role === 'DONOR' || currentUser.role === 'VOLUNTEER') && (
+            {(currentUser.role === 'DONOR' || currentUser.role === 'VOLUNTEER' || currentUser.role === 'MICRO_VOLUNTEER' || currentUser.role === 'BULK_VOLUNTEER' || currentUser.role === 'RECEIVER') && (
                 <View style={styles.tabContainer}>
                     <View style={styles.tabBar}>
                         {[

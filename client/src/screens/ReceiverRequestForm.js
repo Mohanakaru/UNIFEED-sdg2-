@@ -1,9 +1,17 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, StyleSheet, ScrollView, Alert, TouchableOpacity, Platform } from 'react-native';
+import { View, Text, TextInput, StyleSheet, ScrollView, Alert, TouchableOpacity, Platform, ActivityIndicator } from 'react-native';
 import { theme } from '../theme';
 import LocationPicker from '../components/LocationPicker';
 
-const ReceiverRequestForm = ({ user }) => {
+const ReceiverRequestForm = ({ user, activeView, onLogout, onProfileUpdate }) => {
+    const [history, setHistory] = useState([]);
+    const [historyLoading, setHistoryLoading] = useState(false);
+
+    // Profile Edit States
+    const [isEditing, setIsEditing] = useState(false);
+    const [editName, setEditName] = useState(user.name);
+    const [saving, setSaving] = useState(false);
+
     const [banner, setBanner] = useState(null);
     const [formData, setFormData] = useState({
         requester_id: user.id,
@@ -19,6 +27,59 @@ const ReceiverRequestForm = ({ user }) => {
     });
 
     const [loading, setLoading] = useState(false);
+
+    React.useEffect(() => {
+        if (activeView === 'HISTORY') {
+            fetchHistory();
+        }
+    }, [activeView]);
+
+    const fetchHistory = async () => {
+        setHistoryLoading(true);
+        try {
+            const baseUrl = Platform.OS === 'android' ? 'http://10.0.2.2:3000' : 'http://localhost:3000';
+            const response = await fetch(`${baseUrl}/api/receivers/requests?requester_id=${user.id}`);
+            const data = await response.json();
+            setHistory(data.sort((a, b) => b.created_at?.localeCompare(a.created_at)));
+        } catch (error) {
+            console.error('Fetch History Error:', error);
+        } finally {
+            setHistoryLoading(false);
+        }
+    };
+
+    const handleProfileSave = async () => {
+        if (!editName.trim()) {
+            Alert.alert('Error', 'Name cannot be empty');
+            return;
+        }
+
+        setSaving(true);
+        try {
+            const baseUrl = Platform.OS === 'android' ? 'http://10.0.2.2:3000' : 'http://localhost:3000';
+            const response = await fetch(`${baseUrl}/api/auth/update-profile`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: user.id, name: editName }),
+            });
+
+            if (response.ok) {
+                const data = await response.json();
+                onProfileUpdate({ ...user, name: data.name });
+                setIsEditing(false);
+                setBanner({ type: 'success', msg: 'Profile updated successfully!' });
+                setTimeout(() => setBanner(null), 3000);
+            } else {
+                const error = await response.json();
+                Alert.alert('Error', error.error || 'Failed to update profile');
+            }
+        } catch (error) {
+            console.error('Profile Update Error:', error);
+            Alert.alert('Error', 'Connection failed');
+        } finally {
+            setSaving(false);
+        }
+    };
 
     const handleLocationSelect = (loc) => {
         setFormData(prev => ({
@@ -59,12 +120,9 @@ const ReceiverRequestForm = ({ user }) => {
             if (response.ok) {
                 setBanner({ type: 'success', msg: `Request Acknowledged: Your requirement has been registered. ⭐` });
                 setFormData({
-                    organization_name: '',
-                    people_count: '',
-                    urgency: 'MEDIUM',
-                    location_address: '',
                     contact_phone: ''
                 });
+                fetchHistory(); // Update history in background
                 setTimeout(() => setBanner(null), 5000);
             } else {
                 setBanner({ type: 'error', msg: result.error || 'Submission failed' });
@@ -80,17 +138,11 @@ const ReceiverRequestForm = ({ user }) => {
 
     // ... (keep logic/imports same until styles)
 
-    return (
+    const renderHome = () => (
         <ScrollView contentContainerStyle={styles.container}>
             <View style={styles.card}>
                 <Text style={styles.header}>RESOURCE SUPPORT REQUEST</Text>
                 <Text style={styles.subtext}>Authorized portal for organizations requiring food subsidy and distribution support.</Text>
-
-                {banner && (
-                    <View style={[styles.banner, banner.type === 'error' ? styles.bannerError : styles.bannerSuccess]}>
-                        <Text style={styles.bannerText}>{banner.msg}</Text>
-                    </View>
-                )}
 
                 <Text style={styles.label}>Organization Name *</Text>
                 <TextInput
@@ -159,6 +211,104 @@ const ReceiverRequestForm = ({ user }) => {
                 </TouchableOpacity>
             </View>
         </ScrollView>
+    );
+
+    const renderHistory = () => (
+        <ScrollView style={styles.viewContainer}>
+            <Text style={styles.viewHeader}>Fulfillment Records</Text>
+            {historyLoading ? (
+                <ActivityIndicator color={theme.colors.primary} />
+            ) : history.length > 0 ? (
+                history.map((item) => (
+                    <View key={item.id} style={styles.historyCardModern}>
+                        <View style={styles.historyMain}>
+                            <View>
+                                <Text style={styles.histTitle}>{item.people_count} People Support</Text>
+                                <Text style={styles.histSubtitle}>{new Date(item.created_at).toLocaleDateString()} • {item.urgency} Priority</Text>
+                            </View>
+                            <View style={[styles.statusTag, { backgroundColor: item.status === 'ASSIGNED' ? '#DEF7EC' : '#F3F4F6' }]}>
+                                <Text style={[styles.statusText, { color: item.status === 'ASSIGNED' ? '#03543F' : '#4B5563' }]}>
+                                    {item.status}
+                                </Text>
+                            </View>
+                        </View>
+                        {item.volunteer_id && (
+                            <View style={styles.volunteerAlert}>
+                                <Text style={styles.volAlertText}>🤝 Volunteer Assigned: {item.volunteer_name || 'Helping Hand'}</Text>
+                            </View>
+                        )}
+                        <Text style={styles.histAddress} numberOfLines={1}>📍 {item.location_address}</Text>
+                    </View>
+                ))
+            ) : (
+                <View style={styles.emptyState}>
+                    <Text style={styles.emptyStateText}>No previous requests found. 🏢</Text>
+                </View>
+            )}
+        </ScrollView>
+    );
+
+    const renderProfile = () => (
+        <ScrollView style={styles.viewContainer}>
+            <View style={styles.profileHeader}>
+                <View style={styles.profileAvatar}>
+                    <Text style={styles.avatarText}>{user.name[0]}</Text>
+                </View>
+                {isEditing ? (
+                    <View style={styles.editForm}>
+                        <TextInput
+                            style={styles.editInput}
+                            value={editName}
+                            onChangeText={setEditName}
+                            placeholder="Org Name"
+                            autoFocus
+                        />
+                        <View style={styles.editActions}>
+                            <TouchableOpacity
+                                style={[styles.saveButton, saving && { opacity: 0.7 }]}
+                                onPress={handleProfileSave}
+                                disabled={saving}
+                            >
+                                <Text style={styles.saveButtonText}>{saving ? '...' : 'SAVE'}</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity style={styles.cancelButton} onPress={() => setIsEditing(false)}>
+                                <Text style={styles.cancelButtonText}>CANCEL</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                ) : (
+                    <>
+                        <Text style={styles.profileName}>{user.name}</Text>
+                        <Text style={styles.profileRole}>Authorized Organization Portal</Text>
+                    </>
+                )}
+            </View>
+
+            <View style={styles.settingsGroup}>
+                <TouchableOpacity style={styles.settingsItem} onPress={() => { setIsEditing(true); setEditName(user.name); }}>
+                    <Text style={styles.settingsIcon}>🏢</Text>
+                    <Text style={styles.settingsLabel}>Update Organization Name</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.settingsItem, { borderBottomWidth: 0 }]} onPress={onLogout}>
+                    <Text style={styles.settingsIcon}>🚪</Text>
+                    <Text style={[styles.settingsLabel, { color: theme.colors.error }]}>Log Out</Text>
+                </TouchableOpacity>
+            </View>
+        </ScrollView>
+    );
+
+    return (
+        <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+            {banner && (
+                <View style={[styles.banner, banner.type === 'error' ? styles.bannerError : styles.bannerSuccess, { position: 'absolute', top: 10, left: 20, right: 20, zIndex: 10, marginBottom: 0 }]}>
+                    <Text style={styles.bannerText}>{banner.msg}</Text>
+                </View>
+            )}
+
+            {activeView === 'HOME' && renderHome()}
+            {activeView === 'HISTORY' && renderHistory()}
+            {activeView === 'PROFILE' && renderProfile()}
+        </View>
     );
 };
 
@@ -274,7 +424,169 @@ const styles = StyleSheet.create({
         fontWeight: '900',
         fontSize: 14,
         letterSpacing: 2,
-    }
+    },
+    viewContainer: {
+        padding: 20,
+    },
+    viewHeader: {
+        fontSize: 22,
+        fontWeight: 'bold',
+        color: '#1A1A1A',
+        marginBottom: 20,
+    },
+    historyCardModern: {
+        backgroundColor: '#fff',
+        padding: 16,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#F3F4F6',
+        marginBottom: 12,
+        ...theme.shadows.card,
+    },
+    historyMain: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: 8,
+    },
+    histTitle: {
+        fontSize: 16,
+        fontWeight: 'bold',
+        color: '#1A1A1A',
+    },
+    histSubtitle: {
+        fontSize: 12,
+        color: '#666',
+        marginTop: 2,
+    },
+    statusTag: {
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        borderRadius: 6,
+    },
+    statusText: {
+        fontSize: 10,
+        fontWeight: 'bold',
+        textTransform: 'uppercase',
+    },
+    volunteerAlert: {
+        backgroundColor: '#F0F9FF',
+        padding: 10,
+        borderRadius: 8,
+        marginBottom: 10,
+        borderWidth: 1,
+        borderColor: '#BAE6FD',
+    },
+    volAlertText: {
+        fontSize: 12,
+        color: '#0369A1',
+        fontWeight: '600',
+    },
+    histAddress: {
+        fontSize: 12,
+        color: '#666',
+        marginTop: 5,
+    },
+    emptyState: {
+        padding: 40,
+        alignItems: 'center',
+    },
+    emptyStateText: {
+        color: '#999',
+        fontSize: 14,
+    },
+    profileHeader: {
+        alignItems: 'center',
+        marginVertical: 30,
+    },
+    profileAvatar: {
+        width: 80,
+        height: 80,
+        backgroundColor: theme.colors.primary,
+        borderRadius: 40,
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginBottom: 15,
+    },
+    avatarText: {
+        fontSize: 32,
+        fontWeight: 'bold',
+        color: '#fff',
+    },
+    profileName: {
+        fontSize: 20,
+        fontWeight: 'bold',
+        color: '#1A1A1A',
+    },
+    profileRole: {
+        fontSize: 14,
+        color: '#666',
+        marginTop: 2,
+    },
+    settingsGroup: {
+        backgroundColor: '#fff',
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: '#F3F4F6',
+        overflow: 'hidden',
+    },
+    settingsItem: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        padding: 16,
+        borderBottomWidth: 1,
+        borderBottomColor: '#F3F4F6',
+    },
+    settingsIcon: {
+        fontSize: 18,
+        width: 30,
+    },
+    settingsLabel: {
+        fontSize: 15,
+        fontWeight: '500',
+        color: '#1A1A1A',
+    },
+    editForm: {
+        width: '100%',
+        alignItems: 'center',
+    },
+    editInput: {
+        width: '80%',
+        backgroundColor: '#F3F4F6',
+        borderRadius: 8,
+        padding: 12,
+        fontSize: 16,
+        fontWeight: 'bold',
+        textAlign: 'center',
+        color: '#1A1A1A',
+        marginBottom: 15,
+    },
+    editActions: {
+        flexDirection: 'row',
+        gap: 10,
+    },
+    saveButton: {
+        backgroundColor: theme.colors.primary,
+        paddingHorizontal: 20,
+        paddingVertical: 8,
+        borderRadius: 6,
+    },
+    saveButtonText: {
+        color: '#fff',
+        fontWeight: 'bold',
+        fontSize: 12,
+    },
+    cancelButton: {
+        backgroundColor: '#E5E7EB',
+        paddingHorizontal: 20,
+        paddingVertical: 8,
+        borderRadius: 6,
+    },
+    cancelButtonText: {
+        color: '#4B5563',
+        fontWeight: 'bold',
+        fontSize: 12,
+    },
 });
 
 export default ReceiverRequestForm;

@@ -23,10 +23,19 @@ const DonorDashboard = ({ user, stats, activeView, onDonatePress, onLogout, onPr
     const [isEditing, setIsEditing] = useState(false);
     const [editName, setEditName] = useState(user.name);
     const [saving, setSaving] = useState(false);
+    const [now, setNow] = useState(Date.now());
 
     useEffect(() => {
         fetchHistory();
+        const timer = setInterval(() => setNow(Date.now()), 60000);
+        return () => clearInterval(timer);
     }, []);
+
+    const isOtpExpired = (generatedAt) => {
+        if (!generatedAt) return false;
+        const diff = now - new Date(generatedAt).getTime();
+        return diff > 5 * 60 * 1000;
+    };
 
     const fetchHistory = async () => {
         try {
@@ -111,26 +120,36 @@ const DonorDashboard = ({ user, stats, activeView, onDonatePress, onLogout, onPr
             </View>
 
             {/* Pickup Notifications */}
-            {history.filter(h => h.status === 'ASSIGNED').map(pickup => (
-                <View key={`pickup-${pickup.id}`} style={styles.notificationCard}>
-                    <View style={styles.notifIconBox}>
-                        <Text style={{ fontSize: 24 }}>🚚</Text>
-                    </View>
-                    <View style={styles.notifContent}>
-                        <Text style={styles.notifStatus}>PICKUP IN PROGRESS</Text>
-                        <Text style={styles.notifMessage}>
-                            <Text style={{ fontWeight: 'bold' }}>{pickup.volunteer_name || 'A Volunteer'}</Text> is on the way to pick up your "{pickup.food_type}".
-                        </Text>
-                        <View style={styles.notifFooter}>
-                            <View style={styles.otpBox}>
-                                <Text style={styles.otpLabel}>SECURE OTP</Text>
-                                <Text style={styles.otpValue}>{pickup.pickup_otp}</Text>
+            {history.filter(h => h.status === 'ASSIGNED').map(pickup => {
+                const isMicro = pickup.donation_type === 'MICRO';
+                return (
+                    <View key={`pickup-${pickup.id}`} style={[styles.notificationCard, isMicro && styles.microNotifCard]}>
+                        <View style={styles.notifIconBox}>
+                            <Text style={{ fontSize: 24 }}>{isMicro ? '🏃' : '🚚'}</Text>
+                        </View>
+                        <View style={styles.notifContent}>
+                            <View style={styles.notifHeader}>
+                                <Text style={styles.notifStatus}>{isMicro ? 'RAPID PICKUP' : 'LOGISTICS ASSIGNED'}</Text>
+                                <View style={[styles.typeBadge, isMicro ? styles.microBadge : styles.bulkBadge]}>
+                                    <Text style={styles.typeBadgeText}>{isMicro ? 'MICRO' : 'BULK'}</Text>
+                                </View>
                             </View>
-                            <Text style={styles.arrivalText}>ETA: 20-30 mins</Text>
+                            <Text style={styles.notifMessage}>
+                                <Text style={{ fontWeight: 'bold' }}>{pickup.volunteer_name || 'Volunteer'}</Text> is {isMicro ? 'walking over' : 'en route'} for your "{pickup.food_type}".
+                            </Text>
+                            <View style={styles.notifFooter}>
+                                <View style={styles.otpBox}>
+                                    <Text style={styles.otpLabel}>SECURE OTP</Text>
+                                    <Text style={[styles.otpValue, isOtpExpired(pickup.otp_generated_at) && { color: theme.colors.error, fontSize: 14 }]}>
+                                        {isOtpExpired(pickup.otp_generated_at) ? 'EXPIRED' : pickup.pickup_otp}
+                                    </Text>
+                                </View>
+                                <Text style={styles.arrivalText}>ETA: {isMicro ? '5-15 mins' : '20-30 mins'}</Text>
+                            </View>
                         </View>
                     </View>
-                </View>
-            ))}
+                );
+            })}
 
             <View style={styles.sectionHeader}>
                 <Text style={styles.sectionTitleMain}>Donate Food</Text>
@@ -288,7 +307,9 @@ const DonorDashboard = ({ user, stats, activeView, onDonatePress, onLogout, onPr
                                 </Text>
                                 <View style={styles.miniOtpBox}>
                                     <Text style={styles.miniOtpLabel}>OTP: </Text>
-                                    <Text style={styles.miniOtpValue}>{item.pickup_otp}</Text>
+                                    <Text style={[styles.miniOtpValue, isOtpExpired(item.otp_generated_at) && { color: theme.colors.error }]}>
+                                        {isOtpExpired(item.otp_generated_at) ? 'EXPIRED' : item.pickup_otp}
+                                    </Text>
                                 </View>
                             </View>
                         )}
@@ -793,6 +814,32 @@ const styles = StyleSheet.create({
         marginBottom: 25,
         borderWidth: 1,
         borderColor: '#BFDBFE',
+    },
+    microNotifCard: {
+        backgroundColor: '#FFFBEB',
+        borderColor: '#FDE68A',
+    },
+    notifHeader: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: 4,
+    },
+    typeBadge: {
+        paddingHorizontal: 6,
+        paddingVertical: 2,
+        borderRadius: 4,
+    },
+    microBadge: {
+        backgroundColor: '#F59E0B',
+    },
+    bulkBadge: {
+        backgroundColor: '#3B82F6',
+    },
+    typeBadgeText: {
+        color: '#fff',
+        fontSize: 9,
+        fontWeight: 'bold',
     },
     notifIconBox: {
         width: 48,

@@ -80,6 +80,18 @@ db.exec(`
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (requester_id) REFERENCES users(id)
     );
+
+    CREATE TABLE IF NOT EXISTS upcycle_records (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        donation_id TEXT NOT NULL,
+        assigned_to TEXT,
+        upcycle_type TEXT,
+        quantity_kg REAL,
+        processed_date DATETIME DEFAULT CURRENT_TIMESTAMP,
+        carbon_saved_kg REAL,
+        energy_generated_kwh REAL,
+        FOREIGN KEY (donation_id) REFERENCES donations(id)
+    );
 `);
 
 // Alter table to add missing columns (for existing database migration)
@@ -94,9 +106,19 @@ try { db.prepare("ALTER TABLE donations ADD COLUMN request_id TEXT").run(); } ca
 try { db.prepare("ALTER TABLE donations ADD COLUMN cooked_time DATETIME").run(); } catch (e) { }
 try { db.prepare("ALTER TABLE donations ADD COLUMN safety_status TEXT DEFAULT 'SAFE'").run(); } catch (e) { }
 try { db.prepare("ALTER TABLE requests ADD COLUMN city TEXT").run(); } catch (e) { }
-try { db.prepare("ALTER TABLE requests ADD COLUMN city TEXT").run(); } catch (e) { }
 try { db.prepare("ALTER TABLE requests ADD COLUMN pincode TEXT").run(); } catch (e) { }
 try { db.prepare("ALTER TABLE requests ADD COLUMN volunteer_id TEXT").run(); } catch (e) { }
+try { db.prepare("ALTER TABLE requests ADD COLUMN pickup_otp TEXT").run(); } catch (e) { }
+try { db.prepare("ALTER TABLE requests ADD COLUMN otp_generated_at DATETIME").run(); } catch (e) { }
+
+// Upcycle Columns
+try { db.prepare("ALTER TABLE donations ADD COLUMN distribution_type TEXT DEFAULT 'HUMAN'").run(); } catch (e) { }
+try { db.prepare("ALTER TABLE donations ADD COLUMN upcycle_type TEXT").run(); } catch (e) { }
+try { db.prepare("ALTER TABLE donations ADD COLUMN upcycle_status TEXT DEFAULT 'PENDING'").run(); } catch (e) { }
+try { db.prepare("ALTER TABLE donations ADD COLUMN donation_type TEXT DEFAULT 'BULK'").run(); } catch (e) { }
+try { db.prepare("ALTER TABLE donations ADD COLUMN expiry_time DATETIME").run(); } catch (e) { }
+try { db.prepare("ALTER TABLE donations ADD COLUMN upcycled_from_expired BOOLEAN DEFAULT 0").run(); } catch (e) { }
+try { db.prepare("ALTER TABLE donations ADD COLUMN otp_generated_at DATETIME").run(); } catch (e) { }
 
 console.log('Database initialized at:', dbPath);
 

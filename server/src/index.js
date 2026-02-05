@@ -1,7 +1,17 @@
 const express = require('express');
 const cors = require('cors');
 const app = express();
-const port = 3000;
+const port = process.env.PORT || 3000;
+
+// PREVENT CRASHES: Global Error Handling
+process.on('uncaughtException', (err) => {
+    console.error('CRITICAL ERROR (Uncaught Exception):', err);
+    // Keep server alive if possible, or restart logic (manual for now)
+});
+
+process.on('unhandledRejection', (reason, promise) => {
+    console.error('CRITICAL ERROR (Unhandled Rejection):', reason);
+});
 
 app.use(cors());
 app.use(express.json());

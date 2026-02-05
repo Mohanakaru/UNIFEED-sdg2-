@@ -192,10 +192,6 @@ const FoodSubmissionForm = ({ user, onBack, preSelectedCategory }) => {
                         { label: '3h ago', value: 'OFFSET', offset: 3 },
                         { label: 'Custom', value: 'CUSTOM', offset: null }
                     ].map((p) => {
-                        const isSelected = formData.time_mode === p.value &&
-                            (p.value !== 'OFFSET' || (new Date() - new Date(formData.cooked_time)) / 3600000 >= p.offset - 0.1 && (new Date() - new Date(formData.cooked_time)) / 3600000 <= p.offset + 0.1);
-
-                        // Slightly more robust check for offset active state
                         let active = false;
                         if (p.value === 'NOW' && formData.time_mode === 'NOW') active = true;
                         else if (p.value === 'CUSTOM' && formData.time_mode === 'CUSTOM') active = true;
@@ -228,16 +224,52 @@ const FoodSubmissionForm = ({ user, onBack, preSelectedCategory }) => {
 
                 {formData.time_mode === 'CUSTOM' && (
                     <View style={styles.customTimeBox}>
-                        <Text style={styles.customTimeLabel}>Manual Entry (YYYY-MM-DD HH:MM)</Text>
-                        <TextInput
-                            style={[styles.input, { marginBottom: 5 }]}
-                            placeholder="2024-01-30 14:00"
-                            value={formData.cooked_time.replace('T', ' ').substring(0, 16)}
-                            onChangeText={(text) => {
-                                const iso = text.replace(' ', 'T') + ':00Z';
-                                setFormData({ ...formData, cooked_time: iso });
-                            }}
-                        />
+                        <Text style={styles.customTimeLabel}>Precise Cooked Time</Text>
+                        {Platform.OS === 'web' ? (
+                            <input
+                                type="datetime-local"
+                                style={{
+                                    padding: 10,
+                                    borderRadius: 4,
+                                    border: '1px solid #ddd',
+                                    width: '100%',
+                                    marginBottom: 10,
+                                    fontFamily: 'inherit'
+                                }}
+                                value={formData.cooked_time.substring(0, 16)}
+                                onChange={(e) => setFormData({ ...formData, cooked_time: new Date(e.target.value).toISOString() })}
+                            />
+                        ) : (
+                            <View>
+                                <Text style={styles.sliderValueText}>
+                                    {(new Date() - new Date(formData.cooked_time)) / 3600000 > 0
+                                        ? `${Math.round((new Date() - new Date(formData.cooked_time)) / 3600000)} hours ago`
+                                        : 'Just Now'}
+                                </Text>
+                                <View style={styles.sliderMockContainer}>
+                                    {[0, 1, 2, 3, 4, 5, 6, 8, 10, 12].map((h) => (
+                                        <TouchableOpacity
+                                            key={h}
+                                            style={[
+                                                styles.hourDot,
+                                                Math.round((new Date() - new Date(formData.cooked_time)) / 3600000) === h && styles.hourDotActive
+                                            ]}
+                                            onPress={() => {
+                                                const date = new Date();
+                                                date.setHours(date.getHours() - h);
+                                                setFormData({ ...formData, cooked_time: date.toISOString() });
+                                            }}
+                                        >
+                                            <Text style={[
+                                                styles.hourDotText,
+                                                Math.round((new Date() - new Date(formData.cooked_time)) / 3600000) === h && styles.hourDotTextActive
+                                            ]}>{h}h</Text>
+                                        </TouchableOpacity>
+                                    ))}
+                                </View>
+                            </View>
+                        )}
+                        <Text style={styles.timeAbsolute}>Absolute: {new Date(formData.cooked_time).toLocaleString()}</Text>
                     </View>
                 )}
                 <Text style={styles.helperText}>Ensuring food safety via time tracking.</Text>
@@ -390,19 +422,63 @@ const styles = StyleSheet.create({
         color: '#fff',
     },
     customTimeBox: {
-        backgroundColor: '#F8F9FA',
-        padding: 12,
-        borderRadius: 4,
+        backgroundColor: '#F1F3F5',
+        padding: 15,
+        borderRadius: 8,
         marginBottom: 12,
         borderWidth: 1,
-        borderColor: '#eee',
+        borderColor: '#dee2e6',
     },
     customTimeLabel: {
-        fontSize: 9,
+        fontSize: 10,
+        fontWeight: '900',
+        color: theme.colors.primary,
+        marginBottom: 10,
+        textTransform: 'uppercase',
+        letterSpacing: 1,
+    },
+    sliderValueText: {
+        fontSize: 18,
+        fontWeight: 'bold',
+        color: theme.colors.text,
+        textAlign: 'center',
+        marginBottom: 15,
+    },
+    sliderMockContainer: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        justifyContent: 'center',
+        gap: 10,
+        marginBottom: 10,
+    },
+    hourDot: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        backgroundColor: '#fff',
+        borderWidth: 1,
+        borderColor: '#ddd',
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    hourDotActive: {
+        backgroundColor: theme.colors.primary,
+        borderColor: theme.colors.primary,
+    },
+    hourDotText: {
+        fontSize: 12,
         fontWeight: 'bold',
         color: '#666',
-        marginBottom: 8,
-        textTransform: 'uppercase',
+    },
+    hourDotTextActive: {
+        color: '#fff',
+    },
+    timeAbsolute: {
+        fontSize: 11,
+        color: theme.colors.subtext,
+        textAlign: 'center',
+        marginTop: 10,
+        fontStyle: 'italic',
     },
     helperText: {
         fontSize: 10,
